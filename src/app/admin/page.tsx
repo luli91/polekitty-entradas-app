@@ -2,7 +2,7 @@
 import { useState, useEffect } from 'react'
 import { supabase } from "@/lib/supabase"
 import Link from 'next/link'
-import { ArrowLeft, Users, ShieldCheck, Printer, Share2 } from 'lucide-react'
+import { ArrowLeft, Users, ShieldCheck, Printer, Share2, Lock, Unlock } from 'lucide-react'
 
 export default function AdminPage() {
   const [autenticado, setAutenticado] = useState(false)
@@ -10,6 +10,8 @@ export default function AdminPage() {
   const [entradas, setEntradas] = useState<any[]>([])
   const [bailarinas, setBailarinas] = useState<any>({})
   const [filtro, setFiltro] = useState<'todos' | 'pendiente' | 'aprobada'>('todos')
+  const [votacionCerrada, setVotacionCerrada] = useState(false)
+  const [cambiandoVotacion, setCambiandoVotacion] = useState(false)
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault()
@@ -35,24 +37,67 @@ export default function AdminPage() {
       setBailarinas(map)
     }
 
-    const { data: entData } = await supabase.from('evento_entradas').select('*').order('created_at', { ascending: false })
+    const { data: entData } = await supabase
+      .from('evento_entradas')
+      .select('*')
+      .order('created_at', { ascending: false })
     if (entData) setEntradas(entData)
+
+    const { data: estadoData } = await supabase
+      .from('evento_estado_votacion')
+      .select('cerrada')
+      .eq('id', 1)
+      .maybeSingle()
+
+    if (estadoData) {
+      setVotacionCerrada(Boolean(estadoData.cerrada))
+    }
   }
 
   useEffect(() => {
     if (autenticado) {
       cargarDatos()
 
-      const channel = supabase
+      const channelEntradas = supabase
         .channel('admin_entradas_realtime')
         .on('postgres_changes', { event: '*', schema: 'public', table: 'evento_entradas' }, () => {
           cargarDatos()
         })
         .subscribe()
 
-      return () => { supabase.removeChannel(channel) }
+      const channelVotacion = supabase
+        .channel('admin_estado_votacion_realtime')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'evento_estado_votacion' }, () => {
+          cargarDatos()
+        })
+        .subscribe()
+
+      return () => {
+        supabase.removeChannel(channelEntradas)
+        supabase.removeChannel(channelVotacion)
+      }
     }
   }, [autenticado])
+
+  const toggleVotacion = async () => {
+    setCambiandoVotacion(true)
+    const nuevoEstado = !votacionCerrada
+
+    const { error } = await supabase
+      .from('evento_estado_votacion')
+      .upsert({
+        id: 1,
+        cerrada: nuevoEstado,
+        actualizado_en: new Date().toISOString()
+      })
+
+    if (error) {
+      alert('Error al cambiar el estado de la votación')
+    } else {
+      setVotacionCerrada(nuevoEstado)
+    }
+    setCambiandoVotacion(false)
+  }
 
   const togglePago = async (id: string, estadoActual: string) => {
     const nuevoEstado = estadoActual === 'pendiente' ? 'aprobada' : 'pendiente'
@@ -163,6 +208,54 @@ export default function AdminPage() {
         <div className="hidden print:block mb-4 text-center">
           <h1 className="text-2xl font-black uppercase tracking-tight">Listado Oficial de Asistentes (Pagos Aprobados)</h1>
           <p className="text-xs font-bold uppercase text-neutral-600">Teatro Asociación de Música San Martín - 29 de Noviembre</p>
+        </div>
+
+        {/* CONTROL EN VIVO DE LA VOTACIÓN (Oculto al imprimir) */}
+        <div className="bg-white p-6 border-4 border-black shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 print:hidden">
+          <div>
+            <div className="flex items-center gap-2 mb-2">
+              <span className="bg-black text-white text-[10px] font-black uppercase px-2 py-1 tracking-widest">
+                Control de Votación en Vivo
+              </span>
+              <span
+                className={`text-[10px] font-black uppercase px-2 py-1 border-2 border-black tracking-wider ${
+                  votacionCerrada ? 'bg-red-200 text-black' : 'bg-green-300 text-black'
+                }`}
+              >
+                {votacionCerrada ? 'Estado: Cerrada' : 'Estado: Abierta'}
+              </span>
+            </div>
+            <h2 className="text-xl font-black uppercase tracking-tight">
+              {votacionCerrada ? 'La votación está finalizada' : 'La votación está habilitada para el público'}
+            </h2>
+            <p className="text-xs font-bold text-neutral-600 uppercase mt-1">
+              {votacionCerrada
+                ? 'Ya se muestra la ganadora en la pantalla de resultados. Si cerraste por error, podés reabrirla.'
+                : 'Cuando terminen todas las pasadas, cerrá la votación para anunciar a la ganadora.'}
+            </p>
+          </div>
+
+          <button
+            onClick={toggleVotacion}
+            disabled={cambiandoVotacion}
+            className={`shrink-0 flex items-center gap-2 text-xs font-black uppercase tracking-wider px-5 py-3.5 border-2 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] transition-all disabled:opacity-50 ${
+              votacionCerrada
+                ? 'bg-green-300 text-black hover:bg-green-400'
+                : 'bg-black text-white hover:bg-neutral-800'
+            }`}
+          >
+            {votacionCerrada ? (
+              <>
+                <Unlock className="w-4 h-4" />
+                {cambiandoVotacion ? 'Abriendo...' : 'Reabrir Votación'}
+              </>
+            ) : (
+              <>
+                <Lock className="w-4 h-4" />
+                {cambiandoVotacion ? 'Cerrando...' : 'Cerrar Votación'}
+              </>
+            )}
+          </button>
         </div>
 
         {/* SECCIÓN QR OFICIAL DE VOTACIÓN (Oculta al imprimir la lista con print:hidden) */}
